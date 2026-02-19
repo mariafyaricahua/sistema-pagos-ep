@@ -1,0 +1,85 @@
+app.py
+from flask import Flask, request, render_template
+import pandas as pd
+import re
+
+app = Flask(__name__)
+
+LINK_PRECIOS = "https://docs.google.com/spreadsheets/d/1Nd_adOsEoMntVZ6LG5u3JegacQN_PbOhg4icOsu6V2s/export?format=xlsx"
+LINK_FORMS = "https://docs.google.com/spreadsheets/d/1g_dc7Ttv2yOmZgFZp0CeG_DNoo33fO7-GqcdFThSXvE/export?format=xlsx"
+
+def extraer_numero(texto):
+    if pd.isna(texto):
+        return None
+    numeros = re.findall(r"\d+\.?\d*", str(texto))
+    if numeros:
+        return float(numeros[0])
+    return None
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    resultado = None
+    error = None
+
+    if request.method == "POST":
+        codigo = request.form["codigo"]
+
+        df_forms = pd.read_excel(LINK_FORMS)
+        df_precios = pd.read_excel(LINK_PRECIOS)
+
+        alumno = df_forms[df_forms["CODIGO PUCP"] == int(codigo)]
+
+        if alumno.empty:
+            error = "No se encontró el código."
+            return render_template("index.html", resultado=None, error=error)
+
+        alumno = alumno.iloc[-1]
+
+        programa = alumno["NOMBRE DEL PROGRAMA"]
+        solicitud = alumno["Indicar cuantas cuotas, creditos, ciclos o monto monetario desea adelantar en el pago"]
+        egresado = alumno["¿ES USTED EGRESADO PUCP?"]
+
+        precio_programa = df_precios[df_precios["Programas"] == programa]
+
+        if precio_programa.empty:
+            error = "No se encontró el programa en el Excel oficial."
+            return render_template("index.html", resultado=None, error=error)
+
+        precio_programa = precio_programa.iloc[0]
+
+        valor_credito = float(precio_programa["Costo de Escala"])
+        derecho_matricula = float(precio_programa["Costo Matrícula"])
+
+        numero_extraido = extraer_numero(solicitud)
+
+        if numero_extraido and numero_extraido <= 20:
+            creditos = numero_extraido
+            monto_academico = valor_credito * creditos
+        else:
+            monto_academico = numero_extraido if numero_extraido else 0
+            creditos = "No aplica"
+
+        subtotal = monto_academico + derecho_matricula
+
+        if str(egresado).strip().upper() == "SI":
+            descuento = subtotal * 0.10
+        else:
+            descuento = 0
+
+        total = subtotal - descuento
+
+        resultado = {
+            "programa": programa,
+            "creditos": creditos,
+            "valor_credito": valor_credito,
+            "monto_academico": round(monto_academico,2),
+            "derecho_matricula": derecho_matricula,
+            "subtotal": round(subtotal,2),
+            "descuento": round(descuento,2),
+            "total": round(total,2)
+        }
+
+    return render_template("index.html", resultado=resultado, error=error)
+
+if __name__ == "__main__":
+    app.run(debug=True)
